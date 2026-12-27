@@ -1,14 +1,40 @@
-# dupe-audit
+# dupe-audit · 本地重复文件核查
 
-只读核查本地目录中的重复候选。使用已有 Python 3.10+，复制本目录即可，无第三方依赖。在项目根目录运行
+整理照片或备份前，先找出大小和 SHA-256 摘要都相同的文件。**只读扫描，输出 JSON 报告，不删除、移动或修改文件。**
 
-```
+**Python 3.10+ · 无第三方依赖**　[下载 ZIP](https://github.com/wanghuimin78/dupe-audit/archive/refs/heads/main.zip) · [查看示例文件](examples)
+
+## 先用三个文件试一试
+
+解压后，在包含 `dupe_audit.py` 的目录打开终端，运行
+
+```bash
 python -B dupe_audit.py examples
 ```
 
-示例中 a.txt 和 b.txt 应在同一组，等长的 c.txt 内容不同。JSON 仅写到标准输出，文件名中的 Unicode 可能显示为转义。工具没有删除、移动或修改文件的操作。
+在终端输出的 `groups` 中，你会看到 `a.txt` 和 `b.txt` 同组。它们都写着 `moon`。同样长的 `c.txt` 写的是 `star`，所以没有被列入。
+
+## 扫描自己的目录
+
+把引号里的路径换成你要检查的本地文件夹。扫描期间请暂停对该目录的写入。
+
+```bash
+python -B dupe_audit.py "D:\My Photos"
+```
+
+| 查看字段 | 怎么判断 |
+| --- | --- |
+| `errors` 和 `skipped` | 先确认哪些文件出错或被跳过。空的候选列表不能说明这些文件没有重复。 |
+| `groups` | 逐组查看 `files` 中的路径，核对内容和用途。 |
+| `hardlinks` | 多个路径指向同一文件，别把它们算成多份独立副本。 |
+
+## 倡议 · 先核对，再整理
+
+即使内容相同，备份也可能有保留价值。请先确认备份完整，避免根据报告批量删除。欢迎用虚构文件名在 [Issues](https://github.com/wanghuimin78/dupe-audit/issues) 分享可复现的问题，别直接贴含私人路径的完整报告。
 
 ## 设计和限制
+
+JSON 仅写到标准输出，Unicode 文件名可能显示为转义序列。
 
 递归枚举普通文件，按设备号和文件编号合并硬链接，hardlinks 列出别名和首个路径。按字节数分组，仅对同大小的多个独立文件按 1 MiB 分块计算 SHA-256。groups 给出每个文件的大小、共同摘要和路径。哈希相同仍需人工复核，未逐字节确认。
 
@@ -20,4 +46,4 @@ skipped 列出跳过的符号链接、Windows 重解析点和特殊文件。erro
 
 在项目根目录运行 `python -B -m unittest -v`。单元测试和命令行集成测试只使用项目内自动创建、清理的临时数据，需要项目目录可写。
 
-代码、测试和文档有 AI 辅助。采用 MIT 许可，详见 LICENSE。测试覆盖有限，发布前请复核。
+代码、测试和文档有 AI 辅助。采用 MIT 许可，详见 [LICENSE](LICENSE)。测试覆盖有限，发布前请复核。
