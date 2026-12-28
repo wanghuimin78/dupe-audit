@@ -25,8 +25,10 @@ def digest(path, before):
     return h.hexdigest()
 
 
-def audit(root):
+def audit(root, *, inputs_only=False):
     report = dict(root=str(root), groups=[], errors=[], skipped=[], hardlinks=[])
+    if inputs_only:
+        report['input_paths'] = 0
     sizes = defaultdict(list)
     seen = {}
     pending = [root]
@@ -48,6 +50,10 @@ def audit(root):
             elif not stat.S_ISREG(info.st_mode):
                 report['skipped'].append(dict(path=str(path), reason='special'))
             else:
+                if inputs_only:
+                    if path.suffix != '.in':
+                        continue
+                    report['input_paths'] += 1
                 identity = info.st_dev, info.st_ino
                 if not info.st_ino:
                     raise OSError('file identity unavailable')
@@ -77,9 +83,18 @@ def audit(root):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('directory', type=Path)
-    report = audit(parser.parse_args().directory)
+    parser.add_argument('--inputs-only', action='store_true',
+                        help='only compare OI input files with a lowercase .in extension')
+    parser.add_argument('--fail-on-duplicates', action='store_true',
+                        help='exit with code 3 if duplicate groups are found')
+    args = parser.parse_args()
+    report = audit(args.directory, inputs_only=args.inputs_only)
     print(json.dumps(report, indent=2))
-    return int(bool(report['errors']))
+    if report['errors']:
+        return 1
+    if args.fail_on_duplicates and report['groups']:
+        return 3
+    return 0
 
 
 if __name__ == '__main__':

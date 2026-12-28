@@ -30,10 +30,31 @@ class Tests(unittest.TestCase):
         with patch.object(app, 'digest', side_effect=PermissionError('denied')):
             self.assertEqual(len(app.audit(self.root)['errors']), 2)
 
+    def make_hardlink(self, source, target):
+        try:
+            os.link(source, target)
+        except PermissionError as exc:
+            self.skipTest(f'hard link creation denied: {exc}')
+
+    def test_mock_hardlink_identity(self):
+        a, b = self.root / 'a.in', self.root / 'b.in'
+        a.touch()
+        b.touch()
+        original = Path.lstat
+
+        def shared_identity(path):
+            return original(a if path == b else path)
+
+        with patch.object(Path, 'lstat', shared_identity):
+            report = app.audit(self.root, inputs_only=True)
+        self.assertEqual(report['hardlinks'], [{'first': str(a), 'alias': str(b)}])
+        self.assertEqual(report['input_paths'], 2)
+        self.assertFalse(report['groups'])
+
     def test_hardlink(self):
         a = self.root / 'a'
         a.touch()
-        os.link(a, self.root / 'b')
+        self.make_hardlink(a, self.root / 'b')
         report = app.audit(self.root)
         self.assertEqual(len(report['hardlinks']), 1)
         self.assertFalse(report['groups'])
@@ -49,11 +70,47 @@ class Tests(unittest.TestCase):
         with patch.object(app.stat, 'S_ISLNK', return_value=True):
             self.assertTrue(app.audit(self.root)['skipped'])
 
-    def cli(self, path, status):
-        result = subprocess.run([sys.executable, '-B', HERE / 'dupe_audit.py', path],
+    def cli(self, path, status, *flags):
+        result = subprocess.run([sys.executable, '-B', HERE / 'dupe_audit.py', *flags, path],
                                 cwd=self.root, capture_output=True, timeout=15)
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         return json.loads(result.stdout)
+
+    def test_inputs_only(self):
+        sub = self.root / 'sub'
+        sub.mkdir()
+        for name in ['a.in', 'sub/b.in', 'a.out', 'b.out', 'other.IN', 'data.txt']:
+            (self.root / name).write_bytes(b'1 2\n')
+        (sub / 'c.in').write_bytes(b'2 1\n')
+        report = self.cli(self.root, 0, '--inputs-only')
+        self.assertEqual(report['input_paths'], 3)
+        self.assertEqual(len(report['groups']), 1)
+        self.assertEqual({Path(p).name for p in report['groups'][0]['files']},
+                         {'a.in', 'b.in'})
+        self.assertNotIn('input_paths', self.cli(self.root, 0))
+
+    def test_no_matching_inputs(self):
+        for name in ['a.out', 'b.out']:
+            (self.root / name).touch()
+        report = self.cli(self.root, 0, '--inputs-only', '--fail-on-duplicates')
+        self.assertEqual(report['input_paths'], 0)
+        self.assertFalse(report['groups'])
+
+    def test_strict_mode(self):
+        for name in ['a.in', 'b.in']:
+            (self.root / name).touch()
+        report = self.cli(self.root, 3, '--inputs-only', '--fail-on-duplicates')
+        self.assertTrue(report['groups'])
+        self.cli(self.root / 'missing', 1, '--fail-on-duplicates')
+
+    def test_input_hardlinks(self):
+        first = self.root / 'a.in'
+        first.touch()
+        self.make_hardlink(first, self.root / 'b.in')
+        report = self.cli(self.root, 0, '--inputs-only', '--fail-on-duplicates')
+        self.assertEqual(report['input_paths'], 2)
+        self.assertEqual(len(report['hardlinks']), 1)
+        self.assertFalse(report['groups'])
 
     def test_missing(self):
         self.assertTrue(self.cli(self.root / 'missing', 1)['errors'])
